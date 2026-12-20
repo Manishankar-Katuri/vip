@@ -107,3 +107,23 @@ Create server-side API routes for:
 - Trigger each n8n operation from Manual Controls
 
 Those routes should validate the Supabase session, enforce client membership through `client_users`, and keep all n8n webhook URLs and credentials server-only.
+
+## Workspace reports
+
+Open **Team Workspace → Reports** at `/workspace/reports` and choose a client in the header.
+**Get latest reports** rereads saved reports for every platform for that client. It does
+not trigger provider API calls or a workflow run. Connect or schedule the upstream
+workflows separately. Check the dates on individual metrics and analyses for freshness.
+
+- **Export all latest** downloads a CSV with the newest entry per platform, source,
+  engine and metric breakdown. **Full history** includes every saved version.
+- Select a platform and optionally a date to inspect, download or print that view.
+  Browser print supports saving as PDF.
+- Reports use the signed-in Supabase session and require client membership RLS on
+  `clients`, `intelligence_outputs`, `normalized_metrics` and any installed
+  `social_analytics_snapshots` and `social_analytics_daily_summaries` tables.
+  An unreadable source is flagged and downloads are marked partial. Unconfigured
+  previews use the bundled dataset and label exports accordingly.
+
+Run the data and CSV tests from `frontend` with Node 22.18+ using
+`node --test tests/reports.test.mjs`.

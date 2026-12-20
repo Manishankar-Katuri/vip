@@ -14,6 +14,7 @@ import { createClient, type Session, type SupabaseClient } from '@supabase/supab
 import {
   AlertTriangle,
   BarChart3,
+  ChartNoAxesCombined,
   Bookmark,
   Camera,
   CalendarDays,
@@ -46,6 +47,7 @@ import {
 import { format, parseISO } from 'date-fns'
 import { LandingPage } from './pages/LandingPage'
 import { ToolsPage } from './pages/ToolsPage'
+import { ReportsPage } from './pages/ReportsPage'
 import { WorkspacePage } from './pages/WorkspacePage'
 import { Button } from './components/ui/button'
 import { SignInPage } from './components/ui/sign-in-flow-1'
@@ -331,6 +333,7 @@ const navItems = [
   { to: '/digital/website', label: 'Website', icon: Gauge },
   { to: '/digital/content', label: 'Content Gaps', icon: FileText },
   { to: '/workspace', label: 'Team Workspace', icon: ClipboardCheck },
+  { to: '/workspace/reports', label: 'Reports', icon: ChartNoAxesCombined },
   { to: '/analytics', label: 'Analytics', icon: BarChart3 },
   { to: '/approvals', label: 'Approval Queue', icon: ClipboardCheck },
   { to: '/calendar', label: '30-Day Calendar', icon: CalendarDays },
@@ -503,12 +506,13 @@ function AuthenticatedRoutes() {
       <Route
         path="/*"
         element={
-          <ProtectedShell session={session}>
+          <ProtectedShell key={session?.user.id} session={session}>
             <Routes>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/digital" element={<DigitalGrowthPage />} />
               <Route path="/digital/:section" element={<DigitalSectionPage />} />
               <Route path="/workspace" element={<WorkspacePage session={session} />} />
+              <Route path="/workspace/reports" element={<WorkspaceReports />} />
               <Route path="/engine-outputs" element={<EngineOutputsPage />} />
               <Route path="/approvals" element={<ApprovalQueue />} />
               <Route path="/content/:itemId" element={<DailyContentDetail />} />
@@ -527,12 +531,30 @@ function AuthenticatedRoutes() {
   )
 }
 
+function WorkspaceReports() {
+  const { selectedClient, loading, reportRefresh } = useVip()
+  if (!selectedClient) {
+    return <EmptyState title={loading ? 'Loading clients…' : 'Select a client to view reports'} />
+  }
+
+  return (
+    <ReportsPage
+      key={selectedClient.id}
+      client={selectedClient}
+      database={supabase}
+      preview={previewData}
+      refreshKey={reportRefresh}
+    />
+  )
+}
+
 function ProtectedShell({ session, children }: { session: Session | null; children: ReactNode }) {
   const [selectedClientId, setSelectedClientId] = useState<string>('')
   const [refreshKey, setRefreshKey] = useState(0)
   const location = useLocation()
   const workspacePreviewAllowed = import.meta.env.DEV && location.pathname.startsWith('/workspace')
-  const data = useVipData(supabase, session, selectedClientId, refreshKey)
+  const reportsOnly = location.pathname.replace(/\/+$/, '') === '/workspace/reports'
+  const data = useVipData(supabase, session, selectedClientId, refreshKey, reportsOnly)
   const effectiveClientId = selectedClientId || data.clients[0]?.id || ''
   const selectedClient = data.clients.find((client) => client.id === effectiveClientId) || data.clients[0]
 
@@ -544,6 +566,7 @@ function ProtectedShell({ session, children }: { session: Session | null; childr
     <VipContext.Provider
       value={{
         ...data,
+        reportRefresh: refreshKey,
         selectedClient,
         selectedClientId: selectedClient?.id || effectiveClientId,
         setSelectedClientId,
@@ -586,6 +609,7 @@ function VipFloatingMenu() {
 }
 
 type VipContextShape = AppData & {
+  reportRefresh?: number
   selectedClient?: Client
   selectedClientId?: string
   setSelectedClientId: (id: string) => void
@@ -605,6 +629,7 @@ function useVipData(
   session: Session | null,
   selectedClientId: string,
   refreshKey: number,
+  reportsOnly: boolean,
 ): AppData {
   const [state, setState] = useState<Omit<AppData, 'reload'>>({ ...emptyData, loading: true })
 
@@ -621,6 +646,26 @@ function useVipData(
 
       setState((current) => ({ ...current, loading: true, errors: [] }))
       const errors: string[] = []
+
+      if (reportsOnly) {
+        // Client membership is enforced by clients_member_read. Avoid the dashboard's
+        // membership limit and its recurring reads of unrelated content tables.
+        const clients: Client[] = []
+        while (!cancelled) {
+          const { data, error } = await client.from('clients')
+            .select('id, client_name')
+            .order('client_name').order('id')
+            .range(clients.length, clients.length + 249)
+          if (error) {
+            errors.push('Unable to load report clients. Refresh to try again.')
+            break
+          }
+          if (!data?.length) break
+          clients.push(...data)
+        }
+        if (!cancelled) setState({ ...emptyData, clients, errors, loading: false })
+        return
+      }
 
       const clientRows = await loadClients(client, errors)
       const targetClientId = selectedClientId || clientRows[0]?.id || ''
@@ -799,6 +844,7 @@ function useVipData(
     }
 
     load()
+    if (reportsOnly) return () => { cancelled = true }
     if (client && (!hasSupabaseConfig || session)) {
       poll = window.setInterval(() => void load(), 15000)
 
@@ -828,7 +874,7 @@ function useVipData(
       document.removeEventListener('visibilitychange', refreshOnFocus)
       window.removeEventListener('focus', refreshOnFocus)
     }
-  }, [client, session, selectedClientId, refreshKey])
+  }, [client, session, selectedClientId, refreshKey, reportsOnly])
 
   return {
     ...state,
@@ -933,12 +979,12 @@ function Topbar({
         </Link>
         <div>
           <p className="eyebrow">Healthcare social intelligence</p>
-          <h1>Aayu Geriatrics Command Desk</h1>
+          <h1>{clients.find((client) => client.id === selectedClientId)?.client_name || 'VIP'} Command Desk</h1>
         </div>
       </div>
       <div className="topbar-actions">
         <StatusBadge value={hasSupabaseConfig ? 'RLS reads enabled' : 'env required'} />
-        <select className="client-select" value={selectedClientId} onChange={(event) => onClientChange(event.target.value)} disabled={!clients.length}>
+        <select className="client-select" aria-label="Client" value={selectedClientId} onChange={(event) => onClientChange(event.target.value)} disabled={!clients.length}>
           {clients.length ? (
             clients.map((client) => (
               <option key={client.id} value={client.id}>
@@ -946,7 +992,7 @@ function Topbar({
               </option>
             ))
           ) : (
-            <option>Aayu Geriatrics setup pending</option>
+            <option>{loading ? 'Loading clients…' : 'No clients available'}</option>
           )}
         </select>
         <Button className="icon-button" size="icon" onClick={onRefresh} aria-label="Refresh data">

@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
 import type { Session } from '@supabase/supabase-js'
 import {
   AlertTriangle,
   CalendarDays,
+  ChartNoAxesCombined,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -415,10 +417,16 @@ export function WorkspacePage({ session }: { session: Session | null }) {
           <p className="eyebrow">Team Workspace</p>
           <h1>Daily execution board</h1>
         </div>
-        <button className="workspace-primary-button" type="button" onClick={() => setShowCreate(true)}>
-          <Plus size={18} />
-          New task
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link className="workspace-tab workspace-tab--active" to="/workspace/reports">
+            <ChartNoAxesCombined size={18} />
+            Reports
+          </Link>
+          <button className="workspace-primary-button" type="button" onClick={() => setShowCreate(true)}>
+            <Plus size={18} />
+            New task
+          </button>
+        </div>
       </div>
 
       {apiMode === 'local' && (
